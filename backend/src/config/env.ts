@@ -3,6 +3,14 @@ import { z } from 'zod';
 
 dotenv.config();
 
+const booleanString = z
+  .enum(['true', 'false', '1', '0'])
+  .optional()
+  .transform((val) => {
+    if (val === undefined) return undefined;
+    return val === 'true' || val === '1';
+  });
+
 const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   PORT: z.coerce.number().int().positive().default(4000),
@@ -10,15 +18,20 @@ const envSchema = z.object({
   DIRECT_URL: z.string().min(1).optional(),
   FRONTEND_URL: z.string().url().default('http://localhost:5173'),
   CORS_ORIGINS: z.string().default('http://localhost:5173'),
-  JWT_ACCESS_SECRET: z.string().min(16).optional(),
-  JWT_REFRESH_SECRET: z.string().min(16).optional(),
+  JWT_ACCESS_SECRET: z.string().min(32).optional(),
+  JWT_REFRESH_SECRET: z.string().min(32).optional(),
   JWT_ACCESS_EXPIRES_IN: z.string().default('15m'),
   JWT_REFRESH_EXPIRES_IN: z.string().default('7d'),
+  COOKIE_SECURE: booleanString,
+  COOKIE_SAME_SITE: z.enum(['lax', 'strict', 'none']).optional(),
+  INVITATION_EXPIRES_HOURS: z.coerce.number().int().positive().max(720).default(72),
+  VERIFICATION_TOKEN_EXPIRES_HOURS: z.coerce.number().int().positive().max(168).default(24),
+  RESEND_API_KEY: z.string().min(1).optional(),
+  EMAIL_FROM: z.string().default('Doodle Clash <onboarding@resend.dev>'),
   SMTP_HOST: z.string().optional(),
   SMTP_PORT: z.coerce.number().int().positive().default(587),
   SMTP_USER: z.string().optional(),
   SMTP_PASS: z.string().optional(),
-  EMAIL_FROM: z.string().default('noreply@doodleclash.local'),
 });
 
 const parsed = envSchema.safeParse(process.env);
@@ -33,4 +46,7 @@ export const env = {
   corsOrigins: parsed.data.CORS_ORIGINS.split(',')
     .map((origin) => origin.trim())
     .filter(Boolean),
+  cookieSecure: parsed.data.COOKIE_SECURE ?? parsed.data.NODE_ENV === 'production',
+  cookieSameSite:
+    parsed.data.COOKIE_SAME_SITE ?? (parsed.data.NODE_ENV === 'production' ? 'none' : 'lax'),
 };

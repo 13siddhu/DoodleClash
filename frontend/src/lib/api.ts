@@ -15,20 +15,68 @@ export class ApiClientError extends Error {
   }
 }
 
+let inMemoryAccessToken: string | null = null;
+let inMemoryCompanyId: string | null = null;
+let refreshHandler: (() => Promise<string | null>) | null = null;
+
+export function setAuthToken(token: string | null): void {
+  inMemoryAccessToken = token;
+}
+
+export function setActiveCompanyHeader(companyId: string | null): void {
+  inMemoryCompanyId = companyId;
+}
+
+export function registerRefreshHandler(handler: () => Promise<string | null>): void {
+  refreshHandler = handler;
+}
+
 export async function apiRequest<T>(
   path: string,
-  options: RequestInit = {},
+  options: RequestInit & { skipAuthRefresh?: boolean; skipAuthHeader?: boolean } = {},
 ): Promise<T> {
+  const { skipAuthRefresh = false, skipAuthHeader = false, headers: customHeaders, ...rest } = options;
   const url = `${appConfig.apiUrl}${path.startsWith('/') ? path : `/${path}`}`;
 
+  const headers = new Headers(customHeaders);
+  if (!headers.has('Content-Type') && rest.body !== undefined) {
+    headers.set('Content-Type', 'application/json');
+  }
+  if (!skipAuthHeader && inMemoryAccessToken && !headers.has('Authorization')) {
+    headers.set('Authorization', `Bearer ${inMemoryAccessToken}`);
+  }
+  if (!skipAuthHeader && inMemoryCompanyId && !headers.has('X-Company-Id')) {
+    headers.set('X-Company-Id', inMemoryCompanyId);
+  }
+
   const response = await fetch(url, {
-    ...options,
+    ...rest,
     credentials: 'include',
-    headers: {
-      'Content-Type': 'application/json',
-      ...options.headers,
-    },
+    headers,
   });
+
+  if (response.status === 401 && !skipAuthRefresh && refreshHandler && !path.startsWith('/auth/')) {
+    const newToken = await refreshHandler();
+    if (newToken) {
+      headers.set('Authorization', `Bearer ${newToken}`);
+      const retryResponse = await fetch(url, {
+        ...rest,
+        credentials: 'include',
+        headers,
+      });
+      const retryPayload = (await retryResponse.json()) as ApiResponse<T> | ApiErrorResponse;
+      if (!retryResponse.ok || !retryPayload.success) {
+        const err = !retryPayload.success ? retryPayload.error : null;
+        throw new ApiClientError(
+          retryResponse.status,
+          err?.code ?? 'REQUEST_FAILED',
+          err?.message ?? `Request failed with status ${retryResponse.status}`,
+          err?.details,
+        );
+      }
+      return retryPayload.data;
+    }
+  }
 
   const payload = (await response.json()) as ApiResponse<T> | ApiErrorResponse;
 

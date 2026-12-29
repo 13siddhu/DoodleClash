@@ -25,13 +25,52 @@ export interface HealthStatus {
     latencyMs?: number;
     error?: string;
   };
+  email: {
+    provider: 'resend';
+    configured: boolean;
+  };
 }
+
+export type PlatformRoleType = 'USER' | 'PLATFORM_ADMIN';
+export type CompanyRoleType = 'COMPANY_ADMIN' | 'EMPLOYEE';
+export type MembershipStatusType =
+  | 'INVITED'
+  | 'PENDING_VERIFICATION'
+  | 'ACTIVE'
+  | 'SUSPENDED'
+  | 'REMOVED';
+export type CompanyStatusType = 'PENDING_VERIFICATION' | 'ACTIVE' | 'SUSPENDED';
 
 export interface AuthenticatedContext {
   userId: string;
   email: string;
-  platformRole: 'USER' | 'PLATFORM_ADMIN';
-  activeCompanyId?: string;
-  activeMembershipId?: string;
-  activeCompanyRole?: 'COMPANY_ADMIN' | 'EMPLOYEE';
+  platformRole: PlatformRoleType;
+  tokenCompanyId?: string;
+}
+
+export interface TenantContext {
+  companyId: string;
+  companyName: string;
+  companySlug: string;
+  companyStatus: CompanyStatusType;
+  membershipId: string;
+  role: CompanyRoleType;
+  membershipStatus: MembershipStatusType;
+}
+
+export interface EmailDeliveryResult {
+  delivered: boolean;
+  provider: 'resend';
+  messageId?: string;
+  reason?: 'RESEND_NOT_CONFIGURED' | 'PROVIDER_ERROR';
+  error?: string;
+}
+
+declare global {
+  namespace Express {
+    interface Request {
+      auth?: AuthenticatedContext;
+      tenant?: TenantContext;
+    }
+  }
 }

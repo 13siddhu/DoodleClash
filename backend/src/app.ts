@@ -1,12 +1,22 @@
+import cookieParser from 'cookie-parser';
 import cors from 'cors';
-import express, { type Express, type Request, type Response } from 'express';
+import express, { type Express, type Request, type Response, type Router } from 'express';
 import helmet from 'helmet';
 import { env } from './config/env.js';
 import { checkDatabaseConnection } from './config/prisma.js';
 import { errorHandler, notFoundHandler } from './middleware/errorHandler.js';
+import { authRouter as defaultAuthRouter } from './modules/auth/auth.routes.js';
+import { companiesRouter as defaultCompaniesRouter } from './modules/companies/companies.routes.js';
+import { invitationsRouter as defaultInvitationsRouter } from './modules/invitations/invitations.routes.js';
 import type { ApiResponse, HealthStatus } from './types/index.js';
 
-export function createApp(): Express {
+export interface AppRouters {
+  auth?: Router;
+  companies?: Router;
+  invitations?: Router;
+}
+
+export function createApp(routers?: AppRouters): Express {
   const app = express();
 
   app.set('trust proxy', 1);
@@ -24,6 +34,7 @@ export function createApp(): Express {
       credentials: true,
     }),
   );
+  app.use(cookieParser());
   app.use(express.json({ limit: '1mb' }));
   app.use(express.urlencoded({ extended: true }));
 
@@ -41,6 +52,10 @@ export function createApp(): Express {
         ...(db.latencyMs !== undefined ? { latencyMs: db.latencyMs } : {}),
         ...(db.error && env.NODE_ENV !== 'production' ? { error: db.error } : {}),
       },
+      email: {
+        provider: 'resend',
+        configured: Boolean(env.RESEND_API_KEY),
+      },
     };
 
     res.status(200).json({
@@ -48,6 +63,10 @@ export function createApp(): Express {
       data: status,
     });
   });
+
+  app.use('/api/v1/auth', routers?.auth ?? defaultAuthRouter);
+  app.use('/api/v1/companies', routers?.companies ?? defaultCompaniesRouter);
+  app.use('/api/v1/invitations', routers?.invitations ?? defaultInvitationsRouter);
 
   app.use(notFoundHandler);
   app.use(errorHandler);

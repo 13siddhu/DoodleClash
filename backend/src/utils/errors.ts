@@ -13,22 +13,29 @@ export class AppError extends Error {
   }
 }
 
-export function badRequest(message: string, details?: unknown): AppError {
-  return new AppError(400, 'BAD_REQUEST', message, details);
+export function badRequest(message: string, details?: unknown, code = 'BAD_REQUEST'): AppError {
+  return new AppError(400, code, message, details);
 }
 
-export function unauthorized(message = 'Authentication required'): AppError {
-  return new AppError(401, 'UNAUTHORIZED', message);
+export function unauthorized(message = 'Authentication required', code = 'UNAUTHORIZED'): AppError {
+  return new AppError(401, code, message);
 }
 
-export function forbidden(message = 'You do not have permission to perform this action'): AppError {
-  return new AppError(403, 'FORBIDDEN', message);
+export function forbidden(
+  message = 'You do not have permission to perform this action',
+  code = 'FORBIDDEN',
+): AppError {
+  return new AppError(403, code, message);
 }
 
-export function notFound(message = 'Resource not found'): AppError {
-  return new AppError(404, 'NOT_FOUND', message);
+export function notFound(message = 'Resource not found', code = 'NOT_FOUND'): AppError {
+  return new AppError(404, code, message);
 }
 
-export function conflict(message: string, details?: unknown): AppError {
-  return new AppError(409, 'CONFLICT', message, details);
+export function conflict(message: string, details?: unknown, code = 'CONFLICT'): AppError {
+  return new AppError(409, code, message, details);
+}
+
+export function gone(message: string, code = 'GONE'): AppError {
+  return new AppError(410, code, message);
 }
