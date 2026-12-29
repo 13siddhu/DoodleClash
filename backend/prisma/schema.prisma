@@ -1,0 +1,624 @@
+// =============================================================================
+// DOODLE CLASH — Multi-Tenant PostgreSQL Schema (Prisma ORM)
+// =============================================================================
+// Multi-tenancy strategy:
+// - Users are global identities and connect to companies through `Membership`.
+// - Every tenant-scoped record stores `companyId` directly (including child tables
+//   such as `GameParticipant`, `GameRound`, `GameScore`, `TournamentParticipant`).
+// - Tenant-scoped indexes lead with `companyId` for fast isolated queries and
+//   straightforward future PostgreSQL Row Level Security (RLS) policies:
+//     USING (company_id = current_setting('app.current_company_id')::uuid)
+// - Secret game words reside strictly in `game_words` and `game_rounds.secret_word`
+//   and must never be exposed in public API responses.
+// - All security tokens (invitations, email verification, refresh tokens) are
+//   stored exclusively as SHA-256 hashes (`token_hash`).
+// =============================================================================
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+// -----------------------------------------------------------------------------
+// ENUMS
+// -----------------------------------------------------------------------------
+
+enum CompanyStatus {
+  PENDING_VERIFICATION
+  ACTIVE
+  SUSPENDED
+}
+
+enum PlatformRole {
+  USER
+  PLATFORM_ADMIN
+}
+
+enum UserStatus {
+  PENDING
+  ACTIVE
+  DISABLED
+}
+
+enum CompanyRole {
+  COMPANY_ADMIN
+  EMPLOYEE
+}
+
+enum MembershipStatus {
+  INVITED
+  PENDING_VERIFICATION
+  ACTIVE
+  SUSPENDED
+  REMOVED
+}
+
+enum InvitationStatus {
+  PENDING
+  ACCEPTED
+  EXPIRED
+  REVOKED
+}
+
+enum VerificationPurpose {
+  COMPANY_REGISTRATION
+  EMPLOYEE_INVITATION
+  EMAIL_CHANGE
+}
+
+enum WordDifficulty {
+  EASY
+  MEDIUM
+  HARD
+}
+
+enum ScheduleType {
+  ONE_TIME
+  RECURRING
+}
+
+enum GameEventType {
+  INSTANT
+  SCHEDULED
+  TOURNAMENT
+}
+
+enum GameEventStatus {
+  SCHEDULED
+  OPEN
+  IN_PROGRESS
+  COMPLETED
+  CANCELLED
+}
+
+enum GameMode {
+  INSTANT
+  SCHEDULED
+  TOURNAMENT
+}
+
+enum GameRoomStatus {
+  WAITING
+  STARTING
+  IN_PROGRESS
+  ROUND_END
+  COMPLETED
+  CANCELLED
+}
+
+enum ParticipantStatus {
+  JOINED
+  ACTIVE
+  DISCONNECTED
+  LEFT
+}
+
+enum RoundStatus {
+  SELECTING_WORD
+  DRAWING
+  COMPLETED
+  CANCELLED
+}
+
+enum ScoreRole {
+  GUESSER
+  DRAWER
+}
+
+enum ScoreReason {
+  CORRECT_GUESS
+  DRAWER_REWARD
+}
+
+enum TournamentStatus {
+  DRAFT
+  REGISTRATION_OPEN
+  IN_PROGRESS
+  COMPLETED
+  CANCELLED
+}
+
+enum TournamentFormat {
+  QUALIFICATION_FINAL
+  KNOCKOUT
+  ROUND_ROBIN
+}
+
+enum TournamentStage {
+  REGISTRATION
+  QUALIFICATION
+  FINAL
+  COMPLETED
+}
+
+enum TournamentParticipantStatus {
+  REGISTERED
+  ACTIVE
+  QUALIFIED
+  ELIMINATED
+  WINNER
+  WITHDRAWN
+}
+
+// -----------------------------------------------------------------------------
+// CORE IDENTITY & MULTI-TENANT WORKSPACE MODELS
+// -----------------------------------------------------------------------------
+
+model Company {
+  id              String        @id @default(uuid()) @db.Uuid
+  name            String        @db.VarChar(120)
+  slug            String        @unique @db.VarChar(120)
+  domain          String?       @db.VarChar(255)
+  logoUrl         String?       @map("logo_url") @db.VarChar(500)
+  timezone        String        @default("UTC") @db.VarChar(64)
+  status          CompanyStatus @default(PENDING_VERIFICATION)
+  emailVerifiedAt DateTime?     @map("email_verified_at") @db.Timestamptz(3)
+  createdAt       DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime      @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  memberships            Membership[]
+  invitations            Invitation[]
+  emailVerifications     EmailVerificationToken[]
+  gameSchedules          GameSchedule[]
+  gameEvents             GameEvent[]
+  gameRooms              GameRoom[]
+  gameParticipants       GameParticipant[]
+  gameRounds             GameRound[]
+  gameScores             GameScore[]
+  tournaments            Tournament[]
+  tournamentParticipants TournamentParticipant[]
+
+  @@index([status])
+  @@map("companies")
+}
+
+model User {
+  id              String       @id @default(uuid()) @db.Uuid
+  email           String       @unique @db.VarChar(255)
+  passwordHash    String       @map("password_hash") @db.VarChar(255)
+  displayName     String       @map("display_name") @db.VarChar(100)
+  avatarUrl       String?      @map("avatar_url") @db.VarChar(500)
+  avatarColor     String       @default("#6366F1") @map("avatar_color") @db.VarChar(16)
+  platformRole    PlatformRole @default(USER) @map("platform_role")
+  status          UserStatus   @default(PENDING)
+  emailVerifiedAt DateTime?    @map("email_verified_at") @db.Timestamptz(3)
+  lastLoginAt     DateTime?    @map("last_login_at") @db.Timestamptz(3)
+  createdAt       DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime     @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  memberships            Membership[]
+  sentMemberships        Membership[]             @relation("MembershipInvitedBy")
+  sentInvitations        Invitation[]             @relation("InvitationSentBy")
+  acceptedInvitations    Invitation[]             @relation("InvitationAcceptedBy")
+  refreshTokens          RefreshToken[]
+  emailVerifications     EmailVerificationToken[]
+  createdSchedules       GameSchedule[]           @relation("ScheduleCreatedBy")
+  createdEvents          GameEvent[]              @relation("EventCreatedBy")
+  hostedRooms            GameRoom[]               @relation("RoomHost")
+  gameParticipations     GameParticipant[]
+  drawnRounds            GameRound[]              @relation("RoundDrawer")
+  gameScores             GameScore[]
+  createdTournaments     Tournament[]             @relation("TournamentCreatedBy")
+  wonTournaments         Tournament[]             @relation("TournamentWinner")
+  tournamentParticipants TournamentParticipant[]
+
+  @@index([status])
+  @@map("users")
+}
+
+model Membership {
+  id          String           @id @default(uuid()) @db.Uuid
+  companyId   String           @map("company_id") @db.Uuid
+  userId      String           @map("user_id") @db.Uuid
+  role        CompanyRole      @default(EMPLOYEE)
+  status      MembershipStatus @default(PENDING_VERIFICATION)
+  invitedById String?          @map("invited_by_id") @db.Uuid
+  joinedAt    DateTime?        @map("joined_at") @db.Timestamptz(3)
+  createdAt   DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime         @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  company                Company                 @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  user                   User                    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  invitedBy              User?                   @relation("MembershipInvitedBy", fields: [invitedById], references: [id], onDelete: SetNull)
+  gameParticipants       GameParticipant[]
+  tournamentParticipants TournamentParticipant[]
+
+  @@unique([companyId, userId])
+  @@index([companyId, status])
+  @@index([companyId, role])
+  @@index([userId, status])
+  @@map("memberships")
+}
+
+model Invitation {
+  id               String           @id @default(uuid()) @db.Uuid
+  companyId        String           @map("company_id") @db.Uuid
+  email            String           @db.VarChar(255)
+  role             CompanyRole      @default(EMPLOYEE)
+  tokenHash        String           @unique @map("token_hash") @db.VarChar(128)
+  invitedById      String           @map("invited_by_id") @db.Uuid
+  status           InvitationStatus @default(PENDING)
+  expiresAt        DateTime         @map("expires_at") @db.Timestamptz(3)
+  acceptedAt       DateTime?        @map("accepted_at") @db.Timestamptz(3)
+  acceptedByUserId String?          @map("accepted_by_user_id") @db.Uuid
+  createdAt        DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt        DateTime         @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  company        Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  invitedBy      User    @relation("InvitationSentBy", fields: [invitedById], references: [id], onDelete: Restrict)
+  acceptedByUser User?   @relation("InvitationAcceptedBy", fields: [acceptedByUserId], references: [id], onDelete: SetNull)
+
+  @@index([companyId, email])
+  @@index([companyId, status])
+  @@index([expiresAt])
+  @@map("invitations")
+}
+
+model RefreshToken {
+  id                String    @id @default(uuid()) @db.Uuid
+  userId            String    @map("user_id") @db.Uuid
+  tokenHash         String    @unique @map("token_hash") @db.VarChar(128)
+  expiresAt         DateTime  @map("expires_at") @db.Timestamptz(3)
+  revokedAt         DateTime? @map("revoked_at") @db.Timestamptz(3)
+  replacedByTokenId String?   @map("replaced_by_token_id") @db.Uuid
+  userAgent         String?   @map("user_agent") @db.VarChar(500)
+  ipAddress         String?   @map("ip_address") @db.VarChar(64)
+  createdAt         DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, expiresAt])
+  @@map("refresh_tokens")
+}
+
+model EmailVerificationToken {
+  id        String              @id @default(uuid()) @db.Uuid
+  userId    String              @map("user_id") @db.Uuid
+  companyId String?             @map("company_id") @db.Uuid
+  email     String              @db.VarChar(255)
+  purpose   VerificationPurpose
+  tokenHash String              @unique @map("token_hash") @db.VarChar(128)
+  expiresAt DateTime            @map("expires_at") @db.Timestamptz(3)
+  usedAt    DateTime?           @map("used_at") @db.Timestamptz(3)
+  createdAt DateTime            @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  user    User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  company Company? @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@index([userId, purpose])
+  @@index([companyId, purpose])
+  @@index([expiresAt])
+  @@map("email_verification_tokens")
+}
+
+// -----------------------------------------------------------------------------
+// GAME CATALOG & INTERNAL SECRET WORD BANK
+// -----------------------------------------------------------------------------
+
+model Game {
+  id                   String   @id @default(uuid()) @db.Uuid
+  slug                 String   @unique @db.VarChar(64)
+  name                 String   @db.VarChar(100)
+  tagline              String   @db.VarChar(160)
+  description          String   @db.Text
+  minPlayers           Int      @default(3) @map("min_players")
+  maxPlayers           Int      @default(8) @map("max_players")
+  roundDurationSeconds Int      @default(60) @map("round_duration_seconds")
+  wordChoicesCount     Int      @default(3) @map("word_choices_count")
+  isActive             Boolean  @default(true) @map("is_active")
+  config               Json     @default("{}")
+  createdAt            DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt            DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  words       GameWord[]
+  schedules   GameSchedule[]
+  events      GameEvent[]
+  rooms       GameRoom[]
+  tournaments Tournament[]
+
+  @@index([isActive])
+  @@map("games")
+}
+
+// INTERNAL ONLY: Never expose secret words through public API endpoints.
+model GameWord {
+  id         String         @id @default(uuid()) @db.Uuid
+  gameId     String         @map("game_id") @db.Uuid
+  word       String         @db.VarChar(80)
+  category   String         @db.VarChar(60)
+  difficulty WordDifficulty @default(MEDIUM)
+  isActive   Boolean        @default(true) @map("is_active")
+  createdAt  DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  game   Game        @relation(fields: [gameId], references: [id], onDelete: Cascade)
+  rounds GameRound[]
+
+  @@unique([gameId, word])
+  @@index([gameId, isActive, difficulty])
+  @@map("game_words")
+}
+
+// -----------------------------------------------------------------------------
+// SCHEDULING & EVENTS
+// -----------------------------------------------------------------------------
+
+model GameSchedule {
+  id              String       @id @default(uuid()) @db.Uuid
+  companyId       String       @map("company_id") @db.Uuid
+  gameId          String       @map("game_id") @db.Uuid
+  title           String       @db.VarChar(140)
+  description     String?      @db.Text
+  createdById     String       @map("created_by_id") @db.Uuid
+  scheduleType    ScheduleType @default(ONE_TIME) @map("schedule_type")
+  timezone        String       @default("UTC") @db.VarChar(64)
+  startsAt        DateTime     @map("starts_at") @db.Timestamptz(3)
+  recurrenceRule  String?      @map("recurrence_rule") @db.VarChar(255)
+  nextRunAt       DateTime?    @map("next_run_at") @db.Timestamptz(3)
+  lastGeneratedAt DateTime?    @map("last_generated_at") @db.Timestamptz(3)
+  minPlayers      Int          @default(3) @map("min_players")
+  maxPlayers      Int          @default(8) @map("max_players")
+  isActive        Boolean      @default(true) @map("is_active")
+  createdAt       DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime     @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  company   Company     @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  game      Game        @relation(fields: [gameId], references: [id], onDelete: Restrict)
+  createdBy User        @relation("ScheduleCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+  events    GameEvent[]
+
+  @@index([companyId, isActive, nextRunAt])
+  @@index([companyId, gameId])
+  @@map("game_schedules")
+}
+
+model GameEvent {
+  id             String          @id @default(uuid()) @db.Uuid
+  companyId      String          @map("company_id") @db.Uuid
+  gameId         String          @map("game_id") @db.Uuid
+  scheduleId     String?         @map("schedule_id") @db.Uuid
+  tournamentId   String?         @map("tournament_id") @db.Uuid
+  title          String          @db.VarChar(140)
+  eventType      GameEventType   @map("event_type")
+  scheduledFor   DateTime?       @map("scheduled_for") @db.Timestamptz(3)
+  timezone       String          @default("UTC") @db.VarChar(64)
+  status         GameEventStatus @default(SCHEDULED)
+  idempotencyKey String?         @unique @map("idempotency_key") @db.VarChar(160)
+  startedAt      DateTime?       @map("started_at") @db.Timestamptz(3)
+  endedAt        DateTime?       @map("ended_at") @db.Timestamptz(3)
+  createdById    String          @map("created_by_id") @db.Uuid
+  createdAt      DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime        @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  company    Company       @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  game       Game          @relation(fields: [gameId], references: [id], onDelete: Restrict)
+  schedule   GameSchedule? @relation(fields: [scheduleId], references: [id], onDelete: SetNull)
+  tournament Tournament?   @relation(fields: [tournamentId], references: [id], onDelete: SetNull)
+  createdBy  User          @relation("EventCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+  rooms      GameRoom[]
+
+  @@index([companyId, status, scheduledFor])
+  @@index([companyId, eventType])
+  @@index([scheduleId, scheduledFor])
+  @@map("game_events")
+}
+
+// -----------------------------------------------------------------------------
+// MULTIPLAYER ROOMS, PARTICIPANTS, ROUNDS & SCORING
+// -----------------------------------------------------------------------------
+
+model GameRoom {
+  id                   String         @id @default(uuid()) @db.Uuid
+  companyId            String         @map("company_id") @db.Uuid
+  gameId               String         @map("game_id") @db.Uuid
+  gameEventId          String?        @map("game_event_id") @db.Uuid
+  tournamentId         String?        @map("tournament_id") @db.Uuid
+  code                 String         @unique @db.VarChar(12)
+  name                 String         @db.VarChar(120)
+  mode                 GameMode       @default(INSTANT)
+  status               GameRoomStatus @default(WAITING)
+  hostUserId           String         @map("host_user_id") @db.Uuid
+  minPlayers           Int            @default(3) @map("min_players")
+  maxPlayers           Int            @default(8) @map("max_players")
+  roundDurationSeconds Int            @default(60) @map("round_duration_seconds")
+  currentRoundNumber   Int            @default(0) @map("current_round_number")
+  totalRounds          Int            @default(0) @map("total_rounds")
+  settings             Json           @default("{}")
+  startedAt            DateTime?      @map("started_at") @db.Timestamptz(3)
+  endedAt              DateTime?      @map("ended_at") @db.Timestamptz(3)
+  createdAt            DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt            DateTime       @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  company      Company           @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  game         Game              @relation(fields: [gameId], references: [id], onDelete: Restrict)
+  gameEvent    GameEvent?        @relation(fields: [gameEventId], references: [id], onDelete: SetNull)
+  tournament   Tournament?       @relation(fields: [tournamentId], references: [id], onDelete: SetNull)
+  hostUser     User              @relation("RoomHost", fields: [hostUserId], references: [id], onDelete: Restrict)
+  participants GameParticipant[]
+  rounds       GameRound[]
+  scores       GameScore[]
+
+  @@index([companyId, status])
+  @@index([companyId, createdAt])
+  @@index([companyId, mode])
+  @@index([tournamentId])
+  @@map("game_rooms")
+}
+
+model GameParticipant {
+  id             String            @id @default(uuid()) @db.Uuid
+  companyId      String            @map("company_id") @db.Uuid
+  roomId         String            @map("room_id") @db.Uuid
+  userId         String            @map("user_id") @db.Uuid
+  membershipId   String            @map("membership_id") @db.Uuid
+  status         ParticipantStatus @default(JOINED)
+  hasDrawn       Boolean           @default(false) @map("has_drawn")
+  drawOrder      Int?              @map("draw_order")
+  totalScore     Int               @default(0) @map("total_score")
+  correctGuesses Int               @default(0) @map("correct_guesses")
+  joinedAt       DateTime          @default(now()) @map("joined_at") @db.Timestamptz(3)
+  leftAt         DateTime?         @map("left_at") @db.Timestamptz(3)
+  lastSeenAt     DateTime          @default(now()) @map("last_seen_at") @db.Timestamptz(3)
+  createdAt      DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime          @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  company    Company    @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  room       GameRoom   @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  user       User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  membership Membership @relation(fields: [membershipId], references: [id], onDelete: Restrict)
+
+  @@unique([roomId, userId])
+  @@index([companyId, userId])
+  @@index([companyId, roomId])
+  @@index([roomId, status])
+  @@map("game_participants")
+}
+
+model GameRound {
+  id                  String      @id @default(uuid()) @db.Uuid
+  companyId           String      @map("company_id") @db.Uuid
+  roomId              String      @map("room_id") @db.Uuid
+  roundNumber         Int         @map("round_number")
+  drawerUserId        String      @map("drawer_user_id") @db.Uuid
+  status              RoundStatus @default(SELECTING_WORD)
+  // Server-authoritative secret fields: NEVER include in public responses before COMPLETED.
+  secretWordId        String?     @map("secret_word_id") @db.Uuid
+  secretWord          String?     @map("secret_word") @db.VarChar(80)
+  wordOptions         Json?       @map("word_options")
+  wordHint            String?     @map("word_hint") @db.VarChar(120)
+  drawDurationSeconds Int         @default(60) @map("draw_duration_seconds")
+  correctGuesserCount Int         @default(0) @map("correct_guesser_count")
+  startedAt           DateTime?   @map("started_at") @db.Timestamptz(3)
+  endsAt              DateTime?   @map("ends_at") @db.Timestamptz(3)
+  completedAt         DateTime?   @map("completed_at") @db.Timestamptz(3)
+  createdAt           DateTime    @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt           DateTime    @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  company        Company     @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  room           GameRoom    @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  drawer         User        @relation("RoundDrawer", fields: [drawerUserId], references: [id], onDelete: Restrict)
+  secretWordRef  GameWord?   @relation(fields: [secretWordId], references: [id], onDelete: SetNull)
+  scores         GameScore[]
+
+  @@unique([roomId, roundNumber])
+  @@index([companyId, roomId])
+  @@index([roomId, status])
+  @@map("game_rounds")
+}
+
+model GameScore {
+  id               String      @id @default(uuid()) @db.Uuid
+  companyId        String      @map("company_id") @db.Uuid
+  roomId           String      @map("room_id") @db.Uuid
+  roundId          String      @map("round_id") @db.Uuid
+  userId           String      @map("user_id") @db.Uuid
+  role             ScoreRole
+  points           Int
+  bonusPoints      Int         @default(0) @map("bonus_points")
+  reason           ScoreReason
+  guessTimeMs      Int?        @map("guess_time_ms")
+  secondsRemaining Int?        @map("seconds_remaining")
+  createdAt        DateTime    @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  company Company   @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  room    GameRoom  @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  round   GameRound @relation(fields: [roundId], references: [id], onDelete: Cascade)
+  user    User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  // Guarantees each player receives guessing points only once per round,
+  // and keeps one updatable DRAWER_REWARD record per round/drawer.
+  @@unique([roundId, userId, reason])
+  @@index([companyId, userId, createdAt])
+  @@index([companyId, roomId])
+  @@index([companyId, createdAt])
+  @@map("game_scores")
+}
+
+// -----------------------------------------------------------------------------
+// TOURNAMENTS
+// -----------------------------------------------------------------------------
+
+model Tournament {
+  id                   String           @id @default(uuid()) @db.Uuid
+  companyId            String           @map("company_id") @db.Uuid
+  gameId               String           @map("game_id") @db.Uuid
+  name                 String           @db.VarChar(140)
+  description          String?          @db.Text
+  status               TournamentStatus @default(DRAFT)
+  format               TournamentFormat @default(QUALIFICATION_FINAL)
+  currentStage         TournamentStage  @default(REGISTRATION) @map("current_stage")
+  groupSize            Int              @default(6) @map("group_size")
+  qualifiersPerGroup   Int              @default(2) @map("qualifiers_per_group")
+  maxParticipants      Int              @default(64) @map("max_participants")
+  createdById          String           @map("created_by_id") @db.Uuid
+  winnerUserId         String?          @map("winner_user_id") @db.Uuid
+  registrationOpensAt  DateTime?        @map("registration_opens_at") @db.Timestamptz(3)
+  registrationClosesAt DateTime?        @map("registration_closes_at") @db.Timestamptz(3)
+  startsAt             DateTime?        @map("starts_at") @db.Timestamptz(3)
+  endsAt               DateTime?        @map("ends_at") @db.Timestamptz(3)
+  createdAt            DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt            DateTime         @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  company      Company                 @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  game         Game                    @relation(fields: [gameId], references: [id], onDelete: Restrict)
+  createdBy    User                    @relation("TournamentCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+  winner       User?                   @relation("TournamentWinner", fields: [winnerUserId], references: [id], onDelete: SetNull)
+  events       GameEvent[]
+  rooms        GameRoom[]
+  participants TournamentParticipant[]
+
+  @@index([companyId, status])
+  @@index([companyId, createdAt])
+  @@map("tournaments")
+}
+
+model TournamentParticipant {
+  id                 String                      @id @default(uuid()) @db.Uuid
+  companyId          String                      @map("company_id") @db.Uuid
+  tournamentId       String                      @map("tournament_id") @db.Uuid
+  userId             String                      @map("user_id") @db.Uuid
+  membershipId       String                      @map("membership_id") @db.Uuid
+  groupNumber        Int?                        @map("group_number")
+  status             TournamentParticipantStatus @default(REGISTERED)
+  qualificationScore Int                         @default(0) @map("qualification_score")
+  finalScore         Int                         @default(0) @map("final_score")
+  totalScore         Int                         @default(0) @map("total_score")
+  rank               Int?
+  registeredAt       DateTime                    @default(now()) @map("registered_at") @db.Timestamptz(3)
+  updatedAt          DateTime                    @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  company    Company    @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  tournament Tournament @relation(fields: [tournamentId], references: [id], onDelete: Cascade)
+  user       User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  membership Membership @relation(fields: [membershipId], references: [id], onDelete: Restrict)
+
+  @@unique([tournamentId, userId])
+  @@index([companyId, tournamentId])
+  @@index([tournamentId, groupNumber])
+  @@index([tournamentId, status])
+  @@map("tournament_participants")
+}
