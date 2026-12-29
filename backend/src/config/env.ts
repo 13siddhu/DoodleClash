@@ -41,12 +41,19 @@ if (!parsed.success) {
   throw new Error('Failed to validate environment variables');
 }
 
+const cookieSecure = parsed.data.COOKIE_SECURE ?? parsed.data.NODE_ENV === 'production';
+const cookieSameSite =
+  parsed.data.COOKIE_SAME_SITE ?? (parsed.data.NODE_ENV === 'production' ? 'none' : 'lax');
+
+if (cookieSameSite === 'none' && !cookieSecure) {
+  throw new Error('Invalid cookie configuration: COOKIE_SAME_SITE=none requires COOKIE_SECURE=true');
+}
+
 export const env = {
   ...parsed.data,
   corsOrigins: parsed.data.CORS_ORIGINS.split(',')
     .map((origin) => origin.trim())
     .filter(Boolean),
-  cookieSecure: parsed.data.COOKIE_SECURE ?? parsed.data.NODE_ENV === 'production',
-  cookieSameSite:
-    parsed.data.COOKIE_SAME_SITE ?? (parsed.data.NODE_ENV === 'production' ? 'none' : 'lax'),
+  cookieSecure,
+  cookieSameSite,
 };

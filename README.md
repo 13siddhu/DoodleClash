@@ -2,125 +2,204 @@
 
 **Draw it. Guess it. Win it.**
 
-A multi-tenant workplace gaming platform where organizations register independently, invite employees via verified email onboarding, host real-time multiplayer drawing & guessing games, schedule events, and run internal tournaments.
+A multi-tenant workplace gaming platform where organizations register independently, onboard employees through verified email invitations, play real-time multiplayer drawing & guessing games, schedule team sessions, track company leaderboards, and run internal tournaments.
+
+---
+
+## Core Features
+
+- **Multi-Tenant Workspaces**: Isolated company environments modeled via explicit `memberships` join table and tenant-leading indexes on every tenant-scoped entity (PostgreSQL RLS-ready). Supports users belonging to multiple companies.
+- **Secure Authentication & Onboarding**: Company registration (first user becomes `COMPANY_ADMIN`), Argon2id password hashing, SHA-256-hashed single-use email verification tokens (Resend integration), short-lived `HS256` JWT access tokens (kept in memory on client), opaque `HttpOnly` refresh token cookies with rotation & family-wide reuse detection, single & bulk employee invitations, and RBAC.
+- **Real-Time Multiplayer Engine**: Authoritative Node.js + Express + Socket.IO server hosting 3–8 player rooms with unique shareable room codes, CSPRNG draw rotation (everyone draws before repeating), 3-word secret picker restricted strictly to the drawer, normalized `0..1` HTML5 Canvas stroke synchronization (desktop mouse + mobile touch), server-side timers, normalized guess validation, live leaderboard updates, disconnect grace periods, reconnect stroke replay, and stale-socket rejection.
+- **Scoring Rules** *(configurable via `games.config`)*:
+  - Correct guess: `500 + (10 × seconds remaining)` (max once per player per round)
+  - Drawer reward: `100 × number of correct guessers`
+  - Round timer: `60` seconds default (server-authoritative `endsAt`)
+- **Company Leaderboards**: All-time, current-month, and current-week rankings calculated from completed company games (total points, games played, wins, correct guesses, average/game, tie-aware ranks).
+- **Internal Tournaments**: Admin-created company competitions with registration limits, start/grouping, tournament-linked multiplayer rooms that automatically feed results back into tournament standings (server-only hook), completion/winner announcement, and cancellation.
+- **Dashboards, Scheduling & Game History**: Real database-backed Admin & Employee dashboards, game scheduling (default timezone `Asia/Kolkata`) with idempotent `GameEvent` creation and participant registration, and company/personal game history with round recaps (secret words revealed only after round completion).
+
+---
+
+## Technology Stack
+
+| Layer | Technology |
+| --- | --- |
+| Frontend | React 19, Vite 6, TypeScript (strict), Tailwind CSS v4, React Router v7, Socket.IO Client |
+| Backend | Node.js (>=20), Express 5, TypeScript (strict), Socket.IO, Zod |
+| Database | Supabase PostgreSQL, Prisma ORM (`v6`) |
+| Auth & Email | JWT (`HS256`), Argon2id, opaque SHA-256 refresh cookies, Resend |
+| Deployment Targets | Vercel (Frontend), Render (Backend), Supabase (PostgreSQL) |
+
+Architecture: **single modular monolith** (no NestJS, Docker, Kubernetes, Redis, or microservices).
+
+---
 
 ## Architecture Overview
 
-Doodle Clash is built as a modular monolith in a single npm workspace monorepo:
-
-- **`frontend/`**: React 19 + Vite + TypeScript + Tailwind CSS v4 + React Router v7 + Socket.IO Client
-- **`backend/`**: Node.js + Express 5 + TypeScript + Socket.IO + Prisma ORM + Argon2id + Resend
-- **Database**: Supabase PostgreSQL (tenant-isolated schema with `company_id` on every tenant-scoped entity, RLS-ready)
-
-## Project Structure
-
+```text
+React + Vite (Vercel)
+   ├── REST (HTTPS, Bearer JWT + HttpOnly refresh cookie) ──► Express 5 API (Render)
+   └── WebSocket (JWT handshake + X-Company-Id)           ──► Socket.IO Gateway (same server)
+                                                                 │
+                                        ┌────────────────────────┴─────────────────────────┐
+                                        ▼                                                  ▼
+                         In-Memory GameManager                              Prisma ORM (Services)
+                  (timers, stroke buffer, rate limits)                    (users, memberships, rooms,
+                  (no per-stroke DB writes; clean shutdown)                rounds, scores, tournaments,
+                                                                           schedules, events)
+                                                                                           │
+                                                                                           ▼
+                                                                             Supabase PostgreSQL
+                                                                           (16 tables, RLS-ready)
 ```
+
+### Repository Structure
+
+```text
 doodle-clash/
 ├── frontend/
+│   ├── vercel.json              # SPA route rewrites for Vercel
 │   └── src/
-│       ├── app/          # Router and app shell
-│       ├── components/   # AppShell, AuthLayout, ProtectedRoute, UI primitives
-│       ├── features/     # auth, companies, dashboard, employees, invitations, games, leaderboard, tournaments
-│       ├── lib/          # API client (in-memory JWT + automatic refresh) and config
-│       ├── types/        # Shared frontend types & API contracts
-│       └── styles/       # Global styles & Tailwind theme
+│       ├── app/                 # Router & providers
+│       ├── components/          # AppShell, AuthLayout, ProtectedRoute, UI primitives
+│       ├── features/
+│       │   ├── auth/            # AuthContext, Login, Register, VerifyEmail, Profile
+│       │   ├── companies/       # CompanySettingsPage
+│       │   ├── dashboard/       # LandingPage, Admin & Employee DashboardPage
+│       │   ├── employees/       # EmployeesPage
+│       │   ├── invitations/     # InvitationsPage, AcceptInvitationPage
+│       │   ├── games/           # GameLobby, GameRoom, DrawingCanvas, Schedules, History, socket
+│       │   ├── leaderboard/     # LeaderboardPage
+│       │   └── tournaments/     # TournamentsPage, TournamentDetailPage
+│       ├── lib/                 # api.ts (in-memory JWT + cookie auto-refresh), config.ts
+│       └── types/               # Shared API contracts
 ├── backend/
 │   ├── prisma/
-│   │   ├── schema.prisma # Multi-tenant PostgreSQL schema
-│   │   ├── migrations/   # Initial SQL migration
-│   │   └── seed.ts       # Game catalog & secret word bank seed
-│   ├── tests/            # Automated Phase 2 auth, RBAC, tenant & invitation tests
+│   │   ├── schema.prisma        # 16-table multi-tenant PostgreSQL schema
+│   │   ├── migrations/          # Initial SQL migration
+│   │   └── seed.ts              # Game catalog & 85 secret words
+│   ├── tests/                   # Automated HTTP + real Socket.IO integration tests
 │   └── src/
-│       ├── config/       # Zod env validation, Prisma singleton
-│       ├── modules/      # auth, companies, invitations, notifications (+ Phase 3+ placeholders)
-│       ├── middleware/   # authenticate, tenant (requireActiveCompany, requireCompanyRole), validate, errorHandler
-│       ├── utils/        # Argon2id/SHA-256 crypto, JWT signing/verification, error helpers
-│       ├── types/        # Express augmentations & API contracts
-│       ├── app.ts        # Express application factory
-│       └── server.ts     # HTTP + Socket.IO entrypoint
+│       ├── config/              # Zod env validation, Prisma singleton
+│       ├── middleware/          # authenticate, tenant (requireActiveCompany/Role), validate, errorHandler
+│       ├── game-engine/         # config, types, schemas, scoring, word-bank, game-manager
+│       ├── realtime/            # events constants & JWT-authenticated Socket.IO gateway
+│       ├── modules/             # auth, companies, invitations, rooms, leaderboard, tournaments, game-events, notifications
+│       ├── utils/               # Argon2id/SHA-256 crypto, JWT helpers, AppError
+│       ├── app.ts               # Express application factory
+│       └── server.ts            # HTTP + Socket.IO + tournament hook + graceful shutdown
 ├── .env.example
 └── .gitignore
 ```
 
-## Phase 2 API Endpoints (`/api/v1`)
+---
 
-### Authentication
-- `POST /api/v1/auth/register-company` — Register a company + initial `COMPANY_ADMIN` user + verification token
-- `POST /api/v1/auth/verify-email` — Single-use email verification activating user, company (if registration), and membership
-- `POST /api/v1/auth/resend-verification` — Request a fresh verification link (non-enumerating response)
-- `POST /api/v1/auth/login` — Email/password login; returns short-lived JWT and sets `HttpOnly` refresh cookie
-- `POST /api/v1/auth/refresh` — Rotates opaque refresh token cookie with reuse detection
-- `POST /api/v1/auth/logout` — Revokes refresh token and clears cookie
-- `GET /api/v1/auth/me` — Current user profile + all company memberships
-- `PATCH /api/v1/auth/me` — Update display name and avatar color
+## Local Setup
 
-### Company Management
-- `GET /api/v1/companies/current` — Active workspace profile + real aggregated member/invite stats (any active member)
-- `PATCH /api/v1/companies/current` — Update company profile (`COMPANY_ADMIN` only)
-- `GET /api/v1/companies/current/members` — Search/filter company members (`COMPANY_ADMIN` only)
-- `GET /api/v1/companies/current/members/:id` — Member detail scoped strictly to active company (`COMPANY_ADMIN` only)
-- `PATCH /api/v1/companies/current/members/:id` — Update role or membership status with last-admin protection (`COMPANY_ADMIN` only)
+```bash
+# 1. Copy environment templates (never commit .env files)
+cp backend/.env.example backend/.env
+cp frontend/.env.example frontend/.env
 
-### Invitations
-- `POST /api/v1/invitations` — Create single invitation (`COMPANY_ADMIN` only)
-- `POST /api/v1/invitations/bulk` — Bulk invite up to 100 emails with deduplication & skip reporting (`COMPANY_ADMIN` only)
-- `GET /api/v1/invitations` — List company invitations (`COMPANY_ADMIN` only)
-- `POST /api/v1/invitations/:id/resend` — Rotate token hash, extend expiry, resend email (`COMPANY_ADMIN` only)
-- `DELETE /api/v1/invitations/:id` — Revoke invitation (`COMPANY_ADMIN` only)
-- `GET /api/v1/invitations/verify/:token` — Public safe invitation validation
-- `POST /api/v1/invitations/accept` — Accept invitation for new or existing accounts (supports multi-company users)
+# 2. Fill in backend/.env:
+#    DATABASE_URL, DIRECT_URL, JWT_ACCESS_SECRET (32+ chars),
+#    JWT_REFRESH_SECRET (32+ chars), optional RESEND_API_KEY & EMAIL_FROM
 
-## Security Design
+# 3. Install workspace dependencies
+npm install
 
-- **Password hashing**: Argon2id (`memoryCost: 65536`, `timeCost: 3`, `parallelism: 1`).
-- **Token storage**: Refresh tokens, email verification tokens, and invitation tokens are generated with `crypto.randomBytes` and stored strictly as SHA-256 hashes (`token_hash`).
-- **Session handling**: Short-lived `HS256` JWT access tokens held in memory on the client; opaque refresh tokens stored in `HttpOnly`, `SameSite`, `Secure` (production) cookies with rotation and reuse detection.
-- **Tenant isolation**: Every authenticated workspace request resolves the user's `ACTIVE` membership from PostgreSQL via `requireActiveCompany`. Body/query company IDs are ignored; multi-company switching via `X-Company-Id` is always validated against an active DB membership. Cross-company resource lookups return `404` without leaking existence.
-- **Secret words**: Reside strictly in internal `game_words` and `game_rounds.secret_word` and are never exposed in public APIs.
-- **Email delivery**: Uses Resend (`RESEND_API_KEY`). If unconfigured, the API honestly reports `{ delivered: false, reason: 'RESEND_NOT_CONFIGURED' }` rather than faking delivery.
+# 4. Generate Prisma client, deploy migrations, seed 85 game words
+npm run prisma:generate
+npm run prisma:migrate:deploy
+npm run prisma:seed
 
-## Setup (Local Development)
+# 5. Start backend (:4000) and frontend (:5173) in separate terminals
+npm run dev:backend
+npm run dev:frontend
+```
 
-1. Copy environment templates:
+### Verification & Build Commands
+
+```bash
+npm run typecheck             # TypeScript strict checks (backend + frontend)
+npm run build                 # Production builds (backend tsc + frontend vite build)
+npm --workspace=backend test  # All automated HTTP & Socket.IO tests (in-memory DB test double)
+```
+
+---
+
+## Environment Variables
+
+### Backend (`backend/.env`)
+
+| Variable | Required | Description |
+| --- | --- | --- |
+| `PORT` | No | Server port (default `4000`) |
+| `NODE_ENV` | No | `development` / `test` / `production` |
+| `DATABASE_URL` | Yes | Supabase PostgreSQL pooled URL (port `6543`, `?pgbouncer=true&connection_limit=1`) |
+| `DIRECT_URL` | Yes | Supabase PostgreSQL direct URL (port `5432`) for Prisma migrations |
+| `FRONTEND_URL` | Yes | Frontend origin used in email verification & invitation links |
+| `CORS_ORIGINS` | Yes | Comma-separated list of allowed origins (REST + Socket.IO + CSRF check) |
+| `JWT_ACCESS_SECRET` | Yes | Random secret (≥32 chars) signing `HS256` access tokens |
+| `JWT_REFRESH_SECRET` | Yes | Random secret (≥32 chars) reserved for token security config |
+| `JWT_ACCESS_EXPIRES_IN` | No | Access JWT lifetime (default `15m`) |
+| `JWT_REFRESH_EXPIRES_IN` | No | Refresh cookie lifetime (default `7d`) |
+| `COOKIE_SECURE` | Prod | `true` in HTTPS deployments (enforced when `COOKIE_SAME_SITE=none`) |
+| `COOKIE_SAME_SITE` | Prod | `lax` locally / same-domain; `none` for cross-origin Vercel ↔ Render HTTPS |
+| `INVITATION_EXPIRES_HOURS` | No | Default `72` |
+| `VERIFICATION_TOKEN_EXPIRES_HOURS` | No | Default `24` |
+| `RESEND_API_KEY` | Email | Resend API key; if blank, API honestly reports `RESEND_NOT_CONFIGURED` |
+| `EMAIL_FROM` | Email | Verified Resend sender address |
+
+### Frontend (`frontend/.env`)
+
+| Variable | Required | Description |
+| --- | --- | --- |
+| `VITE_API_URL` | Yes | Backend REST base URL (e.g. `https://<api>.onrender.com/api/v1`) |
+| `VITE_SOCKET_URL` | Yes | Backend Socket.IO origin (e.g. `https://<api>.onrender.com`) |
+
+---
+
+## API Overview (`/api/v1`)
+
+- **Health**: `GET /health`
+- **Auth**: `POST /auth/register-company`, `POST /auth/verify-email`, `POST /auth/resend-verification`, `POST /auth/login`, `POST /auth/refresh`, `POST /auth/logout`, `GET /auth/me`, `PATCH /auth/me`
+- **Companies**: `GET /companies/current`, `PATCH /companies/current` *(admin)*, `GET /companies/current/members` *(admin)*, `GET /companies/current/members/:id` *(admin)*, `PATCH /companies/current/members/:id` *(admin)*
+- **Invitations**: `POST /invitations` *(admin)*, `POST /invitations/bulk` *(admin)*, `GET /invitations` *(admin)*, `POST /invitations/:id/resend` *(admin)*, `DELETE /invitations/:id` *(admin)*, `GET /invitations/verify/:token` *(public)*, `POST /invitations/accept` *(public/auth)*
+- **Rooms**: `POST /rooms`, `GET /rooms`, `POST /rooms/join`, `GET /rooms/by-code/:code`, `GET /rooms/:id`
+- **Leaderboard**: `GET /leaderboard?period=all|month|week&limit=50&offset=0`, `GET /leaderboard/me?period=all|month|week`
+- **Tournaments**: `GET /tournaments`, `POST /tournaments` *(admin)*, `GET /tournaments/:id`, `PATCH /tournaments/:id` *(admin)*, `POST /tournaments/:id/start` *(admin)*, `POST /tournaments/:id/cancel` *(admin)*, `POST /tournaments/:id/complete` *(admin)*, `POST /tournaments/:id/rooms` *(admin)*, `POST /tournaments/:id/register`, `DELETE /tournaments/:id/register`
+- **Scheduling, History & Dashboards**: `GET /schedules`, `POST /schedules` *(admin)*, `PATCH /schedules/:id` *(admin)*, `POST /schedules/:id/cancel` *(admin)*, `POST /schedules/:id/register`, `DELETE /schedules/:id/register`, `GET /history?scope=me|company`, `GET /history/:id`, `GET /dashboard/admin` *(admin)*, `GET /dashboard/me`
+
+---
+
+## Socket.IO Events
+
+- **Client → Server**: `room:join`, `room:leave`, `game:ready`, `game:start`, `word:select`, `draw:stroke`, `draw:clear`, `guess:submit`, `game:next-round`
+- **Server → Client**: `system:connected`, `room:state`, `player:joined`, `player:left`, `game:started`, `round:started`, `round:timer`, `draw:stroke`, `draw:cleared`, `guess:correct`, `guess:incorrect`, `round:ended`, `leaderboard:updated`, `game:ended`
+
+All connections require a valid JWT and active database-verified company membership. Secret words and word choices are emitted strictly to the active drawer's socket.
+
+---
+
+## Deployment Sequence
+
+1. **Supabase PostgreSQL**: Create a project, copy the pooled (`6543`) and direct (`5432`) URLs. From `backend/`, run:
    ```bash
-   cp backend/.env.example backend/.env
-   cp frontend/.env.example frontend/.env
+   DATABASE_URL="..." DIRECT_URL="..." npx prisma migrate deploy
+   DATABASE_URL="..." DIRECT_URL="..." npm run prisma:seed
    ```
-2. Set `DATABASE_URL`, `DIRECT_URL`, `JWT_ACCESS_SECRET`, `JWT_REFRESH_SECRET` (32+ chars), and optionally `RESEND_API_KEY` + `EMAIL_FROM` in `backend/.env`.
-3. Install dependencies:
-   ```bash
-   npm install
-   ```
-4. Generate Prisma client, apply migrations, and seed the game word bank:
-   ```bash
-   npm run prisma:generate
-   npm run prisma:migrate:deploy
-   npm run prisma:seed
-   ```
-5. Run backend and frontend:
-   ```bash
-   npm run dev:backend
-   npm run dev:frontend
-   ```
-6. Run Phase 2 automated tests:
-   ```bash
-   npm --workspace=backend test
-   ```
+2. **Render (Backend)**: Deploy repository with root `backend/`, build command `npm install --include=dev && npx prisma generate && npm run build`, start command `npm start`. Set all backend env vars above (`NODE_ENV=production`, `COOKIE_SECURE=true`, `COOKIE_SAME_SITE=none`, `FRONTEND_URL=https://<your-vercel-app>`, `CORS_ORIGINS=https://<your-vercel-app>`). Health check path: `/api/v1/health`.
+3. **Vercel (Frontend)**: Import repository with root `frontend/` (uses included `vercel.json` for SPA routing), build command `npm run build`, output directory `dist`. Set `VITE_API_URL` and `VITE_SOCKET_URL` pointing to your Render backend URL.
+4. **Post-deploy verification**: Test `/api/v1/health` (`database.connected: true`, `email.configured: true`), register a company, verify email via Resend, invite 2+ teammates, and play a 3-player game end-to-end.
 
-## Development Phases
+---
 
-1. Project Foundation and Database Architecture — Complete (`62823f1`)
-2. Authentication, Company Management and Employee Onboarding — Complete (`fb991e5`)
-3. Doodle Clash Multiplayer Game Engine — Complete (pending live Supabase/PostgreSQL verification)
-4. Game Experience, Leaderboards and Tournaments — Pending
-5. Company Dashboard, Scheduling and Product Polish — Pending
-6. Testing, Deployment, Documentation and Submission — Pending
+## Known Limitations & Design Tradeoffs
 
-## Phase 3 Multiplayer Architecture
-
-- **Authoritative engine**: `backend/src/game-engine/` (`config.ts`, `scoring.service.ts`, `word-bank.service.ts`, `game-manager.ts`, `schemas.ts`, `types.ts`).
-- **REST rooms API**: `POST /api/v1/rooms`, `GET /api/v1/rooms`, `POST /api/v1/rooms/join`, `GET /api/v1/rooms/by-code/:code`, `GET /api/v1/rooms/:id` (all protected by `authenticate` + `requireActiveCompany`).
-- **Socket.IO gateway**: `backend/src/realtime/socket.ts` using JWT + active company membership handshake auth, `64 KB` max packet size, Zod validation on every event, private per-socket secret word delivery, stale-socket rejection, and automatic reconnect stroke replay.
-- **Client → Server events**: `room:join`, `room:leave`, `game:ready`, `game:start`, `word:select`, `draw:stroke`, `draw:clear`, `guess:submit`, `game:next-round`.
-- **Server → Client events**: `room:state`, `player:joined`, `player:left`, `game:started`, `round:started`, `round:timer`, `draw:stroke`, `draw:cleared`, `guess:correct`, `guess:incorrect`, `round:ended`, `leaderboard:updated`, `game:ended`.
-- **Frontend**: `GameLobbyPage` (`/play`), `GameRoomPage` (`/play/:code`), and normalized high-DPI touch/mouse `DrawingCanvas` (`frontend/src/features/games/`).
+- **Single-node active room state**: Live game rooms, stroke replay buffers, and timers run in memory inside the Node.js process (no Redis, per assignment constraints). Server restarts clear in-progress rooms; completed games/scores persist in PostgreSQL.
+- **Third-party cookies across `*.vercel.app` ↔ `*.onrender.com`**: Strict browsers (Safari ITP, Brave) may block `SameSite=None` refresh cookies cross-site. For production scale, put frontend and API under the same parent domain (e.g., `app.example.com` + `api.example.com` with `SameSite=Lax`) or proxy `/api` through Vercel rewrites.
+- **Recurring schedules**: The schema and API accept `scheduleType: 'RECURRING'`, and events use `idempotency_key` to prevent duplicates; automated background cron recurrence generation is deferred to a future worker/cron job.
+- **PostgreSQL RLS**: Schema is RLS-ready (`company_id` on every tenant-scoped table), while tenant isolation is currently enforced at the application middleware/service layer.
+- **Pending live verification**: Live Supabase migration/seed execution, live Resend delivery, deployed Vercel/Render endpoints, and real Chrome/mobile browser checks have not been run in this environment because credentials and remote browser debugging are unavailable.

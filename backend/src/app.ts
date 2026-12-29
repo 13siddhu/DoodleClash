@@ -17,6 +17,7 @@ import { leaderboardRouter as defaultLeaderboardRouter } from './modules/leaderb
 import { roomsRouter as defaultRoomsRouter } from './modules/rooms/rooms.routes.js';
 import { tournamentsRouter as defaultTournamentsRouter } from './modules/tournaments/tournaments.routes.js';
 import type { ApiResponse, HealthStatus } from './types/index.js';
+import { AppError } from './utils/errors.js';
 
 export interface AppRouters {
   auth?: Router;
@@ -43,7 +44,7 @@ export function createApp(routers?: AppRouters): Express {
           callback(null, true);
           return;
         }
-        callback(new Error(`Origin ${origin} not allowed by CORS`));
+        callback(new AppError(403, 'CORS_ORIGIN_DENIED', `Origin ${origin} not allowed by CORS`));
       },
       credentials: true,
     }),
@@ -51,6 +52,19 @@ export function createApp(routers?: AppRouters): Express {
   app.use(cookieParser());
   app.use(express.json({ limit: '1mb' }));
   app.use(express.urlencoded({ extended: true }));
+
+  // Lightweight CSRF protection for cookie-authenticated auth endpoints:
+  // when a browser sends an Origin header, enforce that it matches allowed CORS origins.
+  app.use('/api/v1/auth', (req, _res, next) => {
+    if (req.method === 'POST' && (req.path === '/refresh' || req.path === '/logout')) {
+      const origin = req.headers.origin;
+      if (typeof origin === 'string' && !env.corsOrigins.includes(origin)) {
+        next(new AppError(403, 'CSRF_ORIGIN_DENIED', 'Cross-site auth request blocked'));
+        return;
+      }
+    }
+    next();
+  });
 
   app.get('/api/v1/health', async (_req: Request, res: Response<ApiResponse<HealthStatus>>) => {
     const db = await checkDatabaseConnection();
