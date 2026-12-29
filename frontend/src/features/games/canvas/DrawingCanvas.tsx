@@ -42,6 +42,7 @@ export const DrawingCanvas = forwardRef<DrawingCanvasHandle, DrawingCanvasProps>
     const strokesHistoryRef = useRef<DrawStrokePayload[]>([]);
     const isDrawingRef = useRef(false);
     const lastPointRef = useRef<NormalizedPoint | null>(null);
+    const lastEmittedPointRef = useRef<NormalizedPoint | null>(null);
     const lastEmitTimeRef = useRef(0);
     const pendingPointRef = useRef<NormalizedPoint | null>(null);
     const currentStrokeIdRef = useRef<string>('');
@@ -144,10 +145,17 @@ export const DrawingCanvas = forwardRef<DrawingCanvasHandle, DrawingCanvasProps>
       strokesHistoryRef.current.push(segment);
 
       // Throttle outbound Socket.IO emission (~28-35 msg/sec max, well under 60/sec server cap)
+      // Bridge from lastEmittedPointRef so fast strokes never leave gaps on guesser canvases.
       if (force || now - lastEmitTimeRef.current >= 28) {
+        const emitStart = lastEmittedPointRef.current ?? start;
         lastEmitTimeRef.current = now;
+        lastEmittedPointRef.current = end;
         pendingPointRef.current = null;
-        onEmitStroke(segment);
+        onEmitStroke({
+          ...segment,
+          start: emitStart,
+          end,
+        });
       } else {
         pendingPointRef.current = end;
       }
@@ -161,6 +169,7 @@ export const DrawingCanvas = forwardRef<DrawingCanvasHandle, DrawingCanvasProps>
       currentStrokeIdRef.current = `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
       const pt = getNormalizedPoint(e);
       lastPointRef.current = pt;
+      lastEmittedPointRef.current = pt;
       commitSegment(pt, { x: Math.min(1, pt.x + 0.0005), y: pt.y }, true);
     };
 
@@ -177,11 +186,12 @@ export const DrawingCanvas = forwardRef<DrawingCanvasHandle, DrawingCanvasProps>
       if (e.currentTarget.hasPointerCapture(e.pointerId)) {
         e.currentTarget.releasePointerCapture(e.pointerId);
       }
-      if (pendingPointRef.current && lastPointRef.current) {
-        commitSegment(lastPointRef.current, pendingPointRef.current, true);
+      if (pendingPointRef.current && lastEmittedPointRef.current) {
+        commitSegment(lastEmittedPointRef.current, pendingPointRef.current, true);
       }
       isDrawingRef.current = false;
       lastPointRef.current = null;
+      lastEmittedPointRef.current = null;
     };
 
     const handleClear = () => {
