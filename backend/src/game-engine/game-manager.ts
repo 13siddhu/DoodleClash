@@ -176,6 +176,22 @@ export class GameManager {
     this.callbacks = { ...this.callbacks, ...callbacks };
   }
 
+  private runBackgroundTask(room: ActiveRoom, label: string, fn: () => Promise<void>): void {
+    fn().catch((error: unknown) => {
+      const code =
+        error && typeof error === 'object' && 'code' in error
+          ? String((error as { code?: unknown }).code)
+          : undefined;
+      if (code === 'P2025') {
+        // Record was deleted externally — evict the in-memory room & stop timers cleanly.
+        this.clearRoomTimers(room);
+        this.roomIdByCode.delete(room.code);
+        this.roomsById.delete(room.roomId);
+      }
+      console.error(`[game-manager] ${label} failed for room ${room.roomId}:`, error);
+    });
+  }
+
   private async getDoodleClashGame() {
     const game = await this.db.game.findUnique({
       where: { slug: 'doodle-clash' },
@@ -852,9 +868,13 @@ export class GameManager {
         room.currentRound.drawerUserId === userId &&
         room.currentRound.status !== 'COMPLETED'
       ) {
-        void this.endRound(room.roomId, 'DRAWER_DISCONNECTED');
+        this.runBackgroundTask(room, 'disconnect-end-round', () =>
+          this.endRound(room.roomId, 'DRAWER_DISCONNECTED'),
+        );
       } else if (room.status === 'IN_PROGRESS' && room.currentRound?.status === 'DRAWING') {
-        void this.checkAllGuessed(room);
+        this.runBackgroundTask(room, 'disconnect-check-all-guessed', () =>
+          this.checkAllGuessed(room),
+        );
       }
     }, graceMs);
   }
@@ -1047,7 +1067,9 @@ export class GameManager {
       if (internalRound.status !== 'SELECTING_WORD' || internalRound.ended) return;
       const fallbackWord = internalRound.wordChoices[0];
       if (fallbackWord) {
-        void this.beginDrawingPhase(room, internalRound, fallbackWord);
+        this.runBackgroundTask(room, 'auto-select-word', () =>
+          this.beginDrawingPhase(room, internalRound, fallbackWord),
+        );
       }
     }, room.config.wordSelectionTimeoutSeconds * 1000);
 
@@ -1150,13 +1172,17 @@ export class GameManager {
       const remainingSeconds = Math.max(0, Math.ceil((round.endsAtMs - Date.now()) / 1000));
       this.callbacks.onRoundTimer?.(room.roomId, round.roundId, remainingSeconds, endsAtIso, 'DRAWING');
       if (remainingSeconds <= 0) {
-        void this.endRound(room.roomId, 'TIME_EXPIRED');
+        this.runBackgroundTask(room, 'tick-time-expired', () =>
+          this.endRound(room.roomId, 'TIME_EXPIRED'),
+        );
       }
     }, 1000);
 
     // Exact expiration timeout
     round.endTimer = setTimeout(() => {
-      void this.endRound(room.roomId, 'TIME_EXPIRED');
+      this.runBackgroundTask(room, 'timer-time-expired', () =>
+        this.endRound(room.roomId, 'TIME_EXPIRED'),
+      );
     }, round.drawDurationSeconds * 1000);
   }
 
@@ -1425,9 +1451,9 @@ export class GameManager {
     room.transitionTimer = setTimeout(() => {
       room.transitionTimer = null;
       if (isFinalRound) {
-        void this.endGame(room);
+        this.runBackgroundTask(room, 'transition-end-game', () => this.endGame(room));
       } else {
-        void this.startNextRound(room);
+        this.runBackgroundTask(room, 'transition-next-round', () => this.startNextRound(room));
       }
     }, room.config.roundTransitionSeconds * 1000);
   }

@@ -749,5 +749,63 @@ describe('Phase 3: Real-Time Multiplayer Game Engine & Socket.IO Integration', (
 
     fastManager.shutdown();
   });
+
+  it('evicts room cleanly instead of crashing when background timer hits missing DB record (P2025)', async () => {
+    const resilientManager = new GameManager(prisma, {
+      configOverrides: {
+        roundDurationSeconds: 1,
+        wordSelectionTimeoutSeconds: 5,
+        roundTransitionSeconds: 5,
+      },
+    });
+    const hostPlayer = {
+      userId: users.a1!.id,
+      companyId: companyAId,
+      membershipId: uuid(),
+      displayName: 'Host',
+      avatarColor: '#4F46E5',
+      avatarUrl: null,
+    };
+    const p2 = { ...hostPlayer, userId: users.a2!.id, membershipId: uuid(), displayName: 'P2' };
+    const p3 = { ...hostPlayer, userId: users.a3!.id, membershipId: uuid(), displayName: 'P3' };
+
+    const created = await resilientManager.createRoom(hostPlayer, { name: 'Vanishing Room', maxPlayers: 4 });
+    const internalRoom = (resilientManager as any).roomsById.get(created.roomId);
+    internalRoom.config.roundDurationSeconds = 1;
+
+    await resilientManager.joinRoom(hostPlayer, { roomId: created.roomId }, 'r-1');
+    await resilientManager.joinRoom(p2, { roomId: created.roomId }, 'r-2');
+    await resilientManager.joinRoom(p3, { roomId: created.roomId }, 'r-3');
+    await resilientManager.startGame(created.roomId, hostPlayer.userId, 'r-1');
+
+    // Simulate out-of-band DB deletion before round timer expires (triggers P2025 on update)
+    const round = internalRoom.currentRound;
+    const origUpdate = (prisma as any).gameRound.update;
+    (prisma as any).gameRound.update = async () => {
+      const err: any = new Error('Record not found');
+      err.code = 'P2025';
+      throw err;
+    };
+
+    try {
+      const drawerSock = round.drawerUserId === hostPlayer.userId ? 'r-1' : round.drawerUserId === p2.userId ? 'r-2' : 'r-3';
+      await assert.rejects(() =>
+        resilientManager.selectWord(created.roomId, round.drawerUserId, drawerSock, round.roundId, round.wordChoices[0].word),
+      );
+      // Force background timer path via runBackgroundTask
+      let caught = false;
+      (resilientManager as any).runBackgroundTask(internalRoom, 'test-p2025', async () => {
+        const err: any = new Error('Record not found');
+        err.code = 'P2025';
+        throw err;
+      });
+      await new Promise((r) => setTimeout(r, 40));
+      caught = !(resilientManager as any).roomsById.has(created.roomId);
+      assert.equal(caught, true, 'Room should be evicted cleanly on P2025');
+    } finally {
+      (prisma as any).gameRound.update = origUpdate;
+      resilientManager.shutdown();
+    }
+  });
 });
 

@@ -450,11 +450,12 @@ export function attachRealtimeServer(
 
     socket.on('disconnect', () => {
       if (socket.data.activeRoomId) {
-        void manager.handleDisconnect(
-          socket.data.activeRoomId,
-          socket.data.player.userId,
-          socket.id,
-        );
+        const roomId = socket.data.activeRoomId;
+        manager
+          .handleDisconnect(roomId, socket.data.player.userId, socket.id)
+          .catch((error: unknown) => {
+            console.error(`[socket] handleDisconnect failed for room ${roomId}:`, error);
+          });
       }
     });
   });
