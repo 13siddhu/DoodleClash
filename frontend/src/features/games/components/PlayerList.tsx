@@ -17,12 +17,21 @@ export function PlayerList({
     return a.displayName.localeCompare(b.displayName);
   });
 
+  const activeGuessers = players.filter((p) => !p.isDrawing && p.status !== 'LEFT');
+  const guessedCount = activeGuessers.filter((p) => p.hasGuessedCorrectly).length;
+  const hasActiveRound = players.some((p) => p.isDrawing);
+
   return (
     <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
-      <div className="mb-3 flex items-center justify-between">
+      <div className="mb-3 flex items-center justify-between gap-2">
         <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">
           Players ({players.length})
         </h3>
+        {hasActiveRound && !showReadyStatus && (
+          <span className="text-[11px] font-semibold text-emerald-700">
+            {guessedCount}/{activeGuessers.length} guessed
+          </span>
+        )}
       </div>
 
       <ul className="space-y-2">

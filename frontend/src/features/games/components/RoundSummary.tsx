@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import { ArrowRight, CheckCircle2, Clock, Sparkles } from 'lucide-react';
 import { Button } from '@/components/UI';
 import type { RoundEndedEvent } from '../types';
@@ -19,6 +20,22 @@ export function RoundSummary({
   isHost: boolean;
   onNextRound: () => void;
 }) {
+  const [countdown, setCountdown] = useState(0);
+
+  useEffect(() => {
+    if (!summary.nextRoundStartsAt) {
+      setCountdown(0);
+      return;
+    }
+    const update = () => {
+      setCountdown(
+        Math.max(0, Math.ceil((new Date(summary.nextRoundStartsAt!).getTime() - Date.now()) / 1000)),
+      );
+    };
+    update();
+    const id = window.setInterval(update, 250);
+    return () => window.clearInterval(id);
+  }, [summary.nextRoundStartsAt]);
   return (
     <div className="rounded-3xl border border-slate-200 bg-white p-6 shadow-sm sm:p-8">
       <div className="text-center">
@@ -84,7 +101,9 @@ export function RoundSummary({
           <p className="text-sm font-medium text-slate-500">
             {summary.isFinalRound
               ? 'Calculating final leaderboard…'
-              : 'Next round starting shortly…'}
+              : countdown > 0
+                ? `Next round starting in ${countdown}s…`
+                : 'Next round starting shortly…'}
           </p>
         )}
       </div>

@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from 'react';
 import { Link, NavLink, useNavigate } from 'react-router-dom';
 import {
+  Award,
   Building2,
   ChevronDown,
   Gamepad2,
@@ -10,6 +11,7 @@ import {
   Menu,
   Pencil,
   Settings,
+  Trophy,
   UserCircle2,
   Users,
   X,
@@ -30,6 +32,8 @@ export function AppShell({ children }: { children: ReactNode }) {
   const navItems = [
     { to: '/dashboard', label: 'Workspace', icon: LayoutDashboard, show: true },
     { to: '/play', label: 'Play Arena', icon: Gamepad2, show: true },
+    { to: '/leaderboard', label: 'Leaderboard', icon: Trophy, show: true },
+    { to: '/tournaments', label: 'Tournaments', icon: Award, show: true },
     { to: '/employees', label: 'Employees', icon: Users, show: isAdmin },
     { to: '/invitations', label: 'Invitations', icon: MailPlus, show: isAdmin },
     { to: '/settings/company', label: 'Company Settings', icon: Settings, show: isAdmin },

@@ -75,6 +75,8 @@ interface ActiveRoom {
   roomId: string;
   companyId: string;
   gameId: string;
+  tournamentId: string | null;
+  gameEventId: string | null;
   code: string;
   name: string;
   mode: GameMode;
@@ -139,6 +141,12 @@ export interface GameManagerCallbacks {
   onRoundEnded?: (event: RoundEndedEvent) => void;
   onLeaderboardUpdated?: (roomId: string, leaderboard: LeaderboardEntry[]) => void;
   onGameEnded?: (event: GameEndedEvent) => void;
+  onTournamentGameCompleted?: (payload: {
+    companyId: string;
+    tournamentId: string;
+    roomId: string;
+    leaderboard: LeaderboardEntry[];
+  }) => Promise<void> | void;
 }
 
 export class GameManager {
@@ -165,7 +173,7 @@ export class GameManager {
   }
 
   public setCallbacks(callbacks: GameManagerCallbacks): void {
-    this.callbacks = callbacks;
+    this.callbacks = { ...this.callbacks, ...callbacks };
   }
 
   private async getDoodleClashGame() {
@@ -329,6 +337,9 @@ export class GameManager {
       name: string;
       maxPlayers?: number;
       roundDurationSeconds?: number;
+      mode?: GameMode;
+      tournamentId?: string | null;
+      gameEventId?: string | null;
     },
   ): Promise<RoomPublicState> {
     const game = await this.getDoodleClashGame();
@@ -367,9 +378,11 @@ export class GameManager {
         data: {
           companyId: host.companyId,
           gameId: game.id,
+          tournamentId: input.tournamentId ?? null,
+          gameEventId: input.gameEventId ?? null,
           code,
           name: input.name,
-          mode: 'INSTANT',
+          mode: input.mode ?? 'INSTANT',
           status: 'WAITING',
           hostUserId: host.userId,
           minPlayers: config.minPlayers,
@@ -424,6 +437,8 @@ export class GameManager {
       roomId: dbRoom.id,
       companyId: dbRoom.companyId,
       gameId: dbRoom.gameId,
+      tournamentId: dbRoom.tournamentId ?? null,
+      gameEventId: dbRoom.gameEventId ?? null,
       code: dbRoom.code,
       name: dbRoom.name,
       mode: dbRoom.mode,
@@ -551,6 +566,8 @@ export class GameManager {
       roomId: dbRoom.id,
       companyId: dbRoom.companyId,
       gameId: dbRoom.gameId,
+      tournamentId: dbRoom.tournamentId ?? null,
+      gameEventId: dbRoom.gameEventId ?? null,
       code: dbRoom.code,
       name: dbRoom.name,
       mode: dbRoom.mode,
@@ -1477,6 +1494,15 @@ export class GameManager {
       endedAt: endedAt.toISOString(),
     });
     this.callbacks.onRoomState?.(room.roomId, state);
+
+    if (room.tournamentId && this.callbacks.onTournamentGameCompleted) {
+      await this.callbacks.onTournamentGameCompleted({
+        companyId: room.companyId,
+        tournamentId: room.tournamentId,
+        roomId: room.roomId,
+        leaderboard: state.leaderboard,
+      });
+    }
 
     // Schedule cleanup so finished rooms do not leak memory.
     room.cleanupTimer = setTimeout(() => {
