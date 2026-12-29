@@ -23,8 +23,16 @@ export function setAuthToken(token: string | null): void {
   inMemoryAccessToken = token;
 }
 
+export function getAuthToken(): string | null {
+  return inMemoryAccessToken;
+}
+
 export function setActiveCompanyHeader(companyId: string | null): void {
   inMemoryCompanyId = companyId;
+}
+
+export function getActiveCompanyHeader(): string | null {
+  return inMemoryCompanyId;
 }
 
 export function registerRefreshHandler(handler: () => Promise<string | null>): void {

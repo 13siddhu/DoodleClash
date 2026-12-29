@@ -9,7 +9,6 @@ import {
   Loader2,
   MailPlus,
   Settings,
-  ShieldCheck,
   Users,
 } from 'lucide-react';
 import { AppShell } from '@/components/AppShell';
@@ -245,7 +244,7 @@ export function DashboardPage() {
               </div>
             )}
 
-            <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-dashed border-brand-200 bg-brand-50/50 p-6">
+            <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-brand-200 bg-brand-50/70 p-6">
               <div className="flex items-start gap-4">
                 <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-brand-600 text-white shadow-xs">
                   <Gamepad2 className="h-5 w-5" />
@@ -255,18 +254,21 @@ export function DashboardPage() {
                     <h2 className="text-base font-bold text-slate-900">
                       Doodle Clash Multiplayer Arena
                     </h2>
-                    <Badge tone="brand">Coming in Phase 3</Badge>
+                    <Badge tone="green">Live</Badge>
                   </div>
                   <p className="mt-1 text-sm text-slate-600">
-                    Real-time drawing canvas, instant room codes, synchronized strokes, countdown
-                    timers, and authoritative server scoring will unlock here next.
+                    Create a private instant game or join teammates with a room code for real-time
+                    drawing, guessing, and scoring.
                   </p>
                 </div>
               </div>
-              <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-500">
-                <ShieldCheck className="h-4 w-4 text-emerald-600" />
-                Auth & tenant guard ready
-              </div>
+              <Link
+                to="/play"
+                className="inline-flex items-center gap-2 rounded-xl bg-brand-600 px-5 py-2.5 text-sm font-semibold text-white shadow-xs transition hover:bg-brand-700"
+              >
+                Open Arena
+                <ArrowRight className="h-4 w-4" />
+              </Link>
             </div>
           </>
         ) : null}

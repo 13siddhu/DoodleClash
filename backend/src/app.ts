@@ -8,12 +8,14 @@ import { errorHandler, notFoundHandler } from './middleware/errorHandler.js';
 import { authRouter as defaultAuthRouter } from './modules/auth/auth.routes.js';
 import { companiesRouter as defaultCompaniesRouter } from './modules/companies/companies.routes.js';
 import { invitationsRouter as defaultInvitationsRouter } from './modules/invitations/invitations.routes.js';
+import { roomsRouter as defaultRoomsRouter } from './modules/rooms/rooms.routes.js';
 import type { ApiResponse, HealthStatus } from './types/index.js';
 
 export interface AppRouters {
   auth?: Router;
   companies?: Router;
   invitations?: Router;
+  rooms?: Router;
 }
 
 export function createApp(routers?: AppRouters): Express {
@@ -67,6 +69,7 @@ export function createApp(routers?: AppRouters): Express {
   app.use('/api/v1/auth', routers?.auth ?? defaultAuthRouter);
   app.use('/api/v1/companies', routers?.companies ?? defaultCompaniesRouter);
   app.use('/api/v1/invitations', routers?.invitations ?? defaultInvitationsRouter);
+  app.use('/api/v1/rooms', routers?.rooms ?? defaultRoomsRouter);
 
   app.use(notFoundHandler);
   app.use(errorHandler);

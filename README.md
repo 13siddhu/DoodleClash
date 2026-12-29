@@ -110,8 +110,17 @@ doodle-clash/
 ## Development Phases
 
 1. Project Foundation and Database Architecture — Complete (`62823f1`)
-2. Authentication, Company Management and Employee Onboarding — Complete (pending live Supabase/Resend credentials for live integration checks)
-3. Doodle Clash Multiplayer Game Engine — Pending
+2. Authentication, Company Management and Employee Onboarding — Complete (`fb991e5`)
+3. Doodle Clash Multiplayer Game Engine — Complete (pending live Supabase/PostgreSQL verification)
 4. Game Experience, Leaderboards and Tournaments — Pending
 5. Company Dashboard, Scheduling and Product Polish — Pending
 6. Testing, Deployment, Documentation and Submission — Pending
+
+## Phase 3 Multiplayer Architecture
+
+- **Authoritative engine**: `backend/src/game-engine/` (`config.ts`, `scoring.service.ts`, `word-bank.service.ts`, `game-manager.ts`, `schemas.ts`, `types.ts`).
+- **REST rooms API**: `POST /api/v1/rooms`, `GET /api/v1/rooms`, `POST /api/v1/rooms/join`, `GET /api/v1/rooms/by-code/:code`, `GET /api/v1/rooms/:id` (all protected by `authenticate` + `requireActiveCompany`).
+- **Socket.IO gateway**: `backend/src/realtime/socket.ts` using JWT + active company membership handshake auth, `64 KB` max packet size, Zod validation on every event, private per-socket secret word delivery, stale-socket rejection, and automatic reconnect stroke replay.
+- **Client → Server events**: `room:join`, `room:leave`, `game:ready`, `game:start`, `word:select`, `draw:stroke`, `draw:clear`, `guess:submit`, `game:next-round`.
+- **Server → Client events**: `room:state`, `player:joined`, `player:left`, `game:started`, `round:started`, `round:timer`, `draw:stroke`, `draw:cleared`, `guess:correct`, `guess:incorrect`, `round:ended`, `leaderboard:updated`, `game:ended`.
+- **Frontend**: `GameLobbyPage` (`/play`), `GameRoomPage` (`/play/:code`), and normalized high-DPI touch/mouse `DrawingCanvas` (`frontend/src/features/games/`).

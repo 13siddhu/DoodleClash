@@ -9,6 +9,8 @@ import { CompanySettingsPage } from '@/features/companies/CompanySettingsPage';
 import { DashboardPage } from '@/features/dashboard/DashboardPage';
 import { LandingPage } from '@/features/dashboard/LandingPage';
 import { EmployeesPage } from '@/features/employees/EmployeesPage';
+import { GameLobbyPage } from '@/features/games/GameLobbyPage';
+import { GameRoomPage } from '@/features/games/GameRoomPage';
 import { AcceptInvitationPage } from '@/features/invitations/AcceptInvitationPage';
 import { InvitationsPage } from '@/features/invitations/InvitationsPage';
 
@@ -27,6 +29,8 @@ export function App() {
           {/* Authenticated workspace routes */}
           <Route element={<ProtectedRoute />}>
             <Route path="/dashboard" element={<DashboardPage />} />
+            <Route path="/play" element={<GameLobbyPage />} />
+            <Route path="/play/:code" element={<GameRoomPage />} />
             <Route path="/profile" element={<ProfilePage />} />
           </Route>
 

@@ -1,26 +1,14 @@
 import http from 'node:http';
-import { Server as SocketIOServer } from 'socket.io';
 import { createApp } from './app.js';
 import { env } from './config/env.js';
 import { prisma } from './config/prisma.js';
+import { gameManager } from './game-engine/game-manager.js';
+import { attachRealtimeServer } from './realtime/socket.js';
 
 const app = createApp();
 const httpServer = http.createServer(app);
 
-export const io = new SocketIOServer(httpServer, {
-  cors: {
-    origin: env.corsOrigins,
-    credentials: true,
-  },
-  transports: ['websocket', 'polling'],
-});
-
-io.on('connection', (socket) => {
-  socket.emit('system:connected', {
-    message: 'Doodle Clash realtime gateway ready',
-    timestamp: new Date().toISOString(),
-  });
-});
+export const io = attachRealtimeServer(httpServer);
 
 httpServer.listen(env.PORT, () => {
   console.log(
@@ -30,6 +18,7 @@ httpServer.listen(env.PORT, () => {
 
 async function shutdown(signal: string): Promise<void> {
   console.log(`[doodle-clash-api] received ${signal}, shutting down gracefully...`);
+  gameManager.shutdown();
   io.close();
   httpServer.close(async () => {
     await prisma.$disconnect();

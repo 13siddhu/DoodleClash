@@ -3,6 +3,7 @@ import { Link, NavLink, useNavigate } from 'react-router-dom';
 import {
   Building2,
   ChevronDown,
+  Gamepad2,
   LayoutDashboard,
   LogOut,
   MailPlus,
@@ -28,6 +29,7 @@ export function AppShell({ children }: { children: ReactNode }) {
 
   const navItems = [
     { to: '/dashboard', label: 'Workspace', icon: LayoutDashboard, show: true },
+    { to: '/play', label: 'Play Arena', icon: Gamepad2, show: true },
     { to: '/employees', label: 'Employees', icon: Users, show: isAdmin },
     { to: '/invitations', label: 'Invitations', icon: MailPlus, show: isAdmin },
     { to: '/settings/company', label: 'Company Settings', icon: Settings, show: isAdmin },
