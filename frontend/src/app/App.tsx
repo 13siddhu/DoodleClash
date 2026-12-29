@@ -11,6 +11,8 @@ import { LandingPage } from '@/features/dashboard/LandingPage';
 import { EmployeesPage } from '@/features/employees/EmployeesPage';
 import { GameLobbyPage } from '@/features/games/GameLobbyPage';
 import { GameRoomPage } from '@/features/games/GameRoomPage';
+import { HistoryPage } from '@/features/games/HistoryPage';
+import { SchedulesPage } from '@/features/games/SchedulesPage';
 import { AcceptInvitationPage } from '@/features/invitations/AcceptInvitationPage';
 import { InvitationsPage } from '@/features/invitations/InvitationsPage';
 import { LeaderboardPage } from '@/features/leaderboard/LeaderboardPage';
@@ -34,6 +36,8 @@ export function App() {
             <Route path="/dashboard" element={<DashboardPage />} />
             <Route path="/play" element={<GameLobbyPage />} />
             <Route path="/play/:code" element={<GameRoomPage />} />
+            <Route path="/schedules" element={<SchedulesPage />} />
+            <Route path="/history" element={<HistoryPage />} />
             <Route path="/leaderboard" element={<LeaderboardPage />} />
             <Route path="/tournaments" element={<TournamentsPage />} />
             <Route path="/tournaments/:id" element={<TournamentDetailPage />} />
