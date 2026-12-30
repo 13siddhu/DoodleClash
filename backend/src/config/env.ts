@@ -41,15 +41,29 @@ if (!parsed.success) {
   throw new Error('Failed to validate environment variables');
 }
 
-const corsOrigins = parsed.data.CORS_ORIGINS.split(',')
-  .map((origin) => origin.trim())
+function normalizeOrigin(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed === '*') return trimmed;
+  try {
+    return new URL(trimmed).origin;
+  } catch {
+    return trimmed.replace(/\/+$/, '');
+  }
+}
+
+const rawCorsOrigins = parsed.data.CORS_ORIGINS.split(',')
+  .map(normalizeOrigin)
   .filter(Boolean);
 
-if (parsed.data.NODE_ENV === 'production' && corsOrigins.includes('*')) {
+if (parsed.data.NODE_ENV === 'production' && rawCorsOrigins.includes('*')) {
   throw new Error(
     'Invalid CORS configuration: wildcard "*" origin is not permitted in production with credentialed requests',
   );
 }
+
+const corsOrigins = Array.from(
+  new Set([...rawCorsOrigins, normalizeOrigin(parsed.data.FRONTEND_URL)]),
+);
 
 const cookieSecure = parsed.data.COOKIE_SECURE ?? parsed.data.NODE_ENV === 'production';
 const cookieSameSite =
