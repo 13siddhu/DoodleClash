@@ -807,5 +807,56 @@ describe('Phase 3: Real-Time Multiplayer Game Engine & Socket.IO Integration', (
       resilientManager.shutdown();
     }
   });
+
+  it('excludes absent/unjoined employees from game state and draw order when starting', async () => {
+    const created = await createRoomRest(users.a1!.token, 'Absent Player Test', 8);
+    assert.equal(created.status, 201);
+    const roomId = created.json.data.room.roomId;
+    const roomCode = created.json.data.room.code;
+
+    // a4 joins via REST ONLY (never connects via Socket.IO — simulates an employee who didn't join the live lobby)
+    const restJoin = await fetch(`${apiUrl}/rooms/join`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${users.a4!.token}`,
+      },
+      body: JSON.stringify({ code: roomCode }),
+    });
+    assert.equal(restJoin.status, 200);
+
+    // Only a1, a2, a3 actually connect via Socket.IO
+    const s1 = await connectSocket(wsUrl, users.a1!.token);
+    const s2 = await connectSocket(wsUrl, users.a2!.token);
+    const s3 = await connectSocket(wsUrl, users.a3!.token);
+    try {
+      await emitAck(s1, 'room:join', { roomCode });
+      await emitAck(s2, 'room:join', { roomCode });
+      await emitAck(s3, 'room:join', { roomCode });
+
+      const startedEventPromise = waitForEvent<any>(s1, 'game:started');
+      const startAck = await emitAck(s1, 'game:start', { roomId });
+      assert.equal(startAck.ok, true);
+
+      const startedEvent = await startedEventPromise;
+      // Absent player a4 MUST NOT appear in players, drawOrder, or totalRounds!
+      assert.equal(startedEvent.totalRounds, 3);
+      assert.equal(startedEvent.state.players.length, 3);
+      assert.equal(
+        startedEvent.state.players.some((p: any) => p.userId === users.a4!.id),
+        false,
+        'Absent employee must not be shown once the game starts',
+      );
+      assert.equal(
+        startedEvent.drawOrder.includes(users.a4!.id),
+        false,
+        'Absent employee must not receive a drawer turn',
+      );
+    } finally {
+      s1.disconnect();
+      s2.disconnect();
+      s3.disconnect();
+    }
+  });
 });
 

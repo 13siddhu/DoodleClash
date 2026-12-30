@@ -215,6 +215,8 @@ export function GameRoomPage() {
   }, [code, appendFeed]);
 
   const currentPlayer = room?.players.find((p) => p.userId === user?.id) ?? null;
+  const connectedPlayerCount =
+    room?.players.filter((p) => p.status !== 'DISCONNECTED' && p.status !== 'LEFT').length ?? 0;
   const isHost = Boolean(room && user && room.hostUserId === user.id);
   const currentRound = room?.currentRound ?? null;
   const isDrawer = Boolean(currentRound && user && currentRound.drawerUserId === user.id);
@@ -481,12 +483,12 @@ export function GameRoomPage() {
                   <Button
                     size="lg"
                     onClick={handleStartGame}
-                    disabled={room.players.length < room.minPlayers || !connected}
+                    disabled={connectedPlayerCount < room.minPlayers || !connected}
                   >
                     <Play className="h-4 w-4" />
                     Start Game
-                    {room.players.length < room.minPlayers
-                      ? ` (Need ${room.minPlayers - room.players.length} more)`
+                    {connectedPlayerCount < room.minPlayers
+                      ? ` (Need ${room.minPlayers - connectedPlayerCount} more)`
                       : ''}
                   </Button>
                 )}

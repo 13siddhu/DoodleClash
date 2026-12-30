@@ -891,15 +891,28 @@ export class GameManager {
       throw conflict('This game has already been started', undefined, 'GAME_ALREADY_STARTED');
     }
 
-    const activePlayers = Array.from(room.players.values()).filter((p) => p.status !== 'LEFT');
-    if (activePlayers.length < room.config.minPlayers) {
+    // Only actually connected players may start the game.
+    // Remove anyone who registered via REST or disconnected in the lobby so
+    // they are not shown in-game and never stall the game with a 60s drawer timer.
+    const connectedPlayers: InternalPlayer[] = [];
+    const absentPlayers: InternalPlayer[] = [];
+    for (const p of room.players.values()) {
+      if (p.status === 'LEFT') continue;
+      if (p.socketId && p.status !== 'DISCONNECTED') {
+        connectedPlayers.push(p);
+      } else {
+        absentPlayers.push(p);
+      }
+    }
+
+    if (connectedPlayers.length < room.config.minPlayers) {
       throw badRequest(
-        `At least ${room.config.minPlayers} players are required to start`,
+        `At least ${room.config.minPlayers} connected players are required to start`,
         undefined,
         'NOT_ENOUGH_PLAYERS',
       );
     }
-    if (activePlayers.length > room.config.maxPlayers) {
+    if (connectedPlayers.length > room.config.maxPlayers) {
       throw badRequest(
         `Maximum ${room.config.maxPlayers} players allowed`,
         undefined,
@@ -907,14 +920,23 @@ export class GameManager {
       );
     }
 
-    // CSPRNG Fisher-Yates shuffle ensures every player draws exactly once before repeating.
-    const drawOrder = activePlayers.map((p) => p.userId);
+    const now = new Date();
+    for (const absent of absentPlayers) {
+      if (absent.disconnectTimer) {
+        clearTimeout(absent.disconnectTimer);
+        absent.disconnectTimer = null;
+      }
+      absent.socketId = null;
+      absent.status = 'LEFT';
+    }
+
+    // CSPRNG Fisher-Yates shuffle ensures every connected player draws once before repeating.
+    const drawOrder = connectedPlayers.map((p) => p.userId);
     for (let i = drawOrder.length - 1; i > 0; i--) {
       const j = crypto.randomInt(0, i + 1);
       [drawOrder[i], drawOrder[j]] = [drawOrder[j]!, drawOrder[i]!];
     }
 
-    const now = new Date();
     room.status = 'IN_PROGRESS';
     room.drawOrder = drawOrder;
     room.totalRounds = drawOrder.length;
@@ -927,7 +949,7 @@ export class GameManager {
       if (p) {
         p.drawOrder = index + 1;
         p.hasDrawn = false;
-        p.status = p.socketId ? 'ACTIVE' : 'DISCONNECTED';
+        p.status = 'ACTIVE';
       }
     });
 
@@ -940,6 +962,21 @@ export class GameManager {
           startedAt: now,
         },
       });
+
+      for (const absent of absentPlayers) {
+        await tx.gameParticipant.update({
+          where: {
+            roomId_userId: {
+              roomId: room.roomId,
+              userId: absent.userId,
+            },
+          },
+          data: {
+            status: 'LEFT',
+            leftAt: now,
+          },
+        });
+      }
 
       for (let i = 0; i < drawOrder.length; i++) {
         await tx.gameParticipant.update({
@@ -971,11 +1008,12 @@ export class GameManager {
     }
     this.clearRoundTimers(room.currentRound);
 
-    // Find next eligible drawer who has not drawn yet.
+    // Find next eligible CONNECTED drawer who has not drawn yet.
+    // Skip disconnected/left players so the room never stalls waiting 60s for an absent player.
     let nextDrawerId: string | undefined;
     for (const candidateId of room.drawOrder) {
       const p = room.players.get(candidateId);
-      if (p && !p.hasDrawn && p.status !== 'LEFT') {
+      if (p && !p.hasDrawn && p.status !== 'LEFT' && p.status !== 'DISCONNECTED' && p.socketId) {
         nextDrawerId = candidateId;
         break;
       }
@@ -1414,7 +1452,7 @@ export class GameManager {
 
     const remainingDrawers = room.drawOrder.filter((uid) => {
       const p = room.players.get(uid);
-      return p && !p.hasDrawn && p.status !== 'LEFT';
+      return p && !p.hasDrawn && p.status !== 'LEFT' && p.status !== 'DISCONNECTED' && p.socketId;
     });
     const isFinalRound = remainingDrawers.length === 0;
 
@@ -1475,7 +1513,7 @@ export class GameManager {
 
     const remainingDrawers = room.drawOrder.filter((uid) => {
       const p = room.players.get(uid);
-      return p && !p.hasDrawn && p.status !== 'LEFT';
+      return p && !p.hasDrawn && p.status !== 'LEFT' && p.status !== 'DISCONNECTED' && p.socketId;
     });
     if (remainingDrawers.length === 0) {
       await this.endGame(room);

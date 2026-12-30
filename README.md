@@ -119,7 +119,24 @@ npm run dev:backend
 npm run dev:frontend
 ```
 
-### Verification & Build Commands
+## Local Demo Credentials (Development Only)
+
+For local testing on the seeded `doodle_clash` PostgreSQL database, a fictional Indian demo company (**Zenalyst**, timezone `Asia/Kolkata`) can be used with these accounts:
+
+| Name | Email | Role |
+| --- | --- | --- |
+| Aarav Sharma | `aarav.sharma@yopmail.com` | `COMPANY_ADMIN` |
+| Priya Verma | `priya.verma@yopmail.com` | `EMPLOYEE` |
+| Rohan Mehta | `rohan.mehta@yopmail.com` | `EMPLOYEE` |
+| Ananya Gupta | `ananya.gupta@yopmail.com` | `EMPLOYEE` |
+
+- **Temporary development password (all 4 accounts)**: `DoodleClash@2026!`
+- **Pre-created 4-player waiting room code**: `XDBJMN` (*Zenalyst Friday Warmup*) — or create a new room from **Play Arena**.
+- **Security note**: These are **fictional local development accounts using public disposable Yopmail inboxes**. Never use them in production or for confidential data. Real Yopmail delivery via Resend requires a verified custom sending domain (`EMAIL_FROM` cannot use `onboarding@resend.dev` for external recipients).
+
+---
+
+## Verification & Build Commands
 
 ```bash
 npm run typecheck             # TypeScript strict checks (backend + frontend)
