@@ -41,6 +41,16 @@ if (!parsed.success) {
   throw new Error('Failed to validate environment variables');
 }
 
+const corsOrigins = parsed.data.CORS_ORIGINS.split(',')
+  .map((origin) => origin.trim())
+  .filter(Boolean);
+
+if (parsed.data.NODE_ENV === 'production' && corsOrigins.includes('*')) {
+  throw new Error(
+    'Invalid CORS configuration: wildcard "*" origin is not permitted in production with credentialed requests',
+  );
+}
+
 const cookieSecure = parsed.data.COOKIE_SECURE ?? parsed.data.NODE_ENV === 'production';
 const cookieSameSite =
   parsed.data.COOKIE_SAME_SITE ?? (parsed.data.NODE_ENV === 'production' ? 'none' : 'lax');
@@ -51,9 +61,7 @@ if (cookieSameSite === 'none' && !cookieSecure) {
 
 export const env = {
   ...parsed.data,
-  corsOrigins: parsed.data.CORS_ORIGINS.split(',')
-    .map((origin) => origin.trim())
-    .filter(Boolean),
+  corsOrigins,
   cookieSecure,
   cookieSameSite,
 };

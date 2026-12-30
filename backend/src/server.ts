@@ -25,19 +25,39 @@ gameManager.setCallbacks({
 
 export const io = attachRealtimeServer(httpServer);
 
-httpServer.listen(env.PORT, () => {
+const HOST = '0.0.0.0';
+
+httpServer.listen(env.PORT, HOST, () => {
   console.log(
-    `[doodle-clash-api] listening on http://localhost:${env.PORT} (${env.NODE_ENV})`,
+    `[doodle-clash-api] listening on http://${HOST}:${env.PORT} (${env.NODE_ENV})`,
   );
 });
 
+let isShuttingDown = false;
+
 async function shutdown(signal: string): Promise<void> {
+  if (isShuttingDown) return;
+  isShuttingDown = true;
   console.log(`[doodle-clash-api] received ${signal}, shutting down gracefully...`);
+
+  const forceTimer = setTimeout(() => {
+    console.error('[doodle-clash-api] graceful shutdown timed out; forcing exit');
+    process.exit(1);
+  }, 10_000);
+  forceTimer.unref();
+
   gameManager.shutdown();
   io.close();
+
   httpServer.close(async () => {
-    await prisma.$disconnect();
-    process.exit(0);
+    try {
+      await prisma.$disconnect();
+    } catch (error) {
+      console.error('[doodle-clash-api] prisma disconnect failed:', error);
+    } finally {
+      clearTimeout(forceTimer);
+      process.exit(0);
+    }
   });
 }
 
